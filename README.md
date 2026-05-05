@@ -2,7 +2,7 @@
 
 AI BNB is a full-stack hotel booking platform with an Express backend, a Vite/React frontend, AI-assisted recommendations, authentication, and a local-store fallback for offline or secret-free development.
 
-This project is now deployment-ready.
+This project can now be deployed as a single production app: the backend serves the built frontend when `frontend/dist` is present.
 
 ## Project Structure
 
@@ -84,28 +84,33 @@ npm run dev
 
 ## Deployment
 
-### Backend
+### Single deploy
 
-1. Install backend dependencies: `npm --prefix backend install`
+1. Install all dependencies:
+
+```bash
+npm run install:all
+```
+
 2. Set production environment variables from [`backend/.env.example`](backend/.env.example)
 3. Use `DATA_MODE=mongo` with a valid `MONGO_URI` for persistent production data
-4. Start with:
+4. Build the frontend bundle:
 
 ```bash
-npm --prefix backend run start
+npm run build
 ```
 
-### Frontend
-
-1. Install frontend dependencies: `npm --prefix frontend install`
-2. Set `VITE_API_BASE_URL` if the frontend is deployed separately from the API
-3. Build with:
+5. Start the backend:
 
 ```bash
-npm --prefix frontend run build
+npm start
 ```
 
-4. Serve `frontend/dist` with any static hosting provider
+The Express server will serve both `/api/*` routes and the built frontend from `frontend/dist`.
+
+### Split deploy
+
+If you want separate frontend hosting, set `VITE_API_BASE_URL` and deploy `frontend/dist` independently.
 
 ## Security Notes
 

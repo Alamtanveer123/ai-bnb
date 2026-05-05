@@ -6,23 +6,80 @@ const seedData = require("../data/seedData");
 const DATA_FILE = path.resolve(__dirname, "../../storage/local-db.json");
 
 let cache = null;
+const LEGACY_GOA_HOTELS_TO_REMOVE = new Set([
+  "Ocean Breeze Resort",
+  "Palm Tree Resort",
+  "Sunset View Resort",
+]);
+const LEGACY_EXTRA_HOTEL_ID_PATTERN = /^68000000000000007\d{7}$/;
+const LEGACY_EXTRA_ROOM_ID_PATTERN = /^69000000000000008\d{7}$/;
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
 const syncSeedCollection = (store, key) => {
-  const existingIds = new Set((store[key] || []).map((item) => item._id));
-  const missingEntries = (seedData[key] || []).filter((item) => !existingIds.has(item._id));
+  const existingEntries = store[key] || [];
+  const seedEntries = seedData[key] || [];
+  const seedIds = new Set(seedEntries.map((item) => item._id));
+  const userEntries = existingEntries.filter((item) => !seedIds.has(item._id));
+  const currentSeedEntries = existingEntries.filter((item) => seedIds.has(item._id));
+  const hasSeedDiff =
+    currentSeedEntries.length !== seedEntries.length ||
+    seedEntries.some((item) => {
+      const existing = currentSeedEntries.find((entry) => entry._id === item._id);
+      return JSON.stringify(existing) !== JSON.stringify(item);
+    });
 
-  if (missingEntries.length === 0) {
+  if (!hasSeedDiff) {
     return false;
   }
 
-  store[key] = [...(store[key] || []), ...clone(missingEntries)];
+  store[key] = [...userEntries, ...clone(seedEntries)];
   return true;
 };
 
+const removeLegacyGoaEntries = (store) => {
+  const legacyHotelIds = new Set(
+    (store.hotels || [])
+      .filter((hotel) => LEGACY_GOA_HOTELS_TO_REMOVE.has(hotel.name))
+      .map((hotel) => hotel._id)
+  );
+
+  if (legacyHotelIds.size === 0) {
+    return false;
+  }
+
+  store.hotels = (store.hotels || []).filter((hotel) => !legacyHotelIds.has(hotel._id));
+  store.rooms = (store.rooms || []).filter((room) => !legacyHotelIds.has(room.hotel));
+  store.reviews = (store.reviews || []).filter((review) => !legacyHotelIds.has(review.hotel));
+
+  return true;
+};
+
+const removeLegacyExtraSeedEntries = (store) => {
+  const legacyHotelIds = new Set(
+    (store.hotels || [])
+      .filter((hotel) => LEGACY_EXTRA_HOTEL_ID_PATTERN.test(String(hotel._id)))
+      .map((hotel) => String(hotel._id))
+  );
+
+  const hotelCountBefore = (store.hotels || []).length;
+  const roomCountBefore = (store.rooms || []).length;
+
+  store.hotels = (store.hotels || []).filter(
+    (hotel) => !legacyHotelIds.has(String(hotel._id))
+  );
+  store.rooms = (store.rooms || []).filter(
+    (room) =>
+      !legacyHotelIds.has(String(room.hotel)) &&
+      !LEGACY_EXTRA_ROOM_ID_PATTERN.test(String(room._id))
+  );
+
+  return hotelCountBefore !== store.hotels.length || roomCountBefore !== store.rooms.length;
+};
+
 const syncSeedData = (store) => {
-  let didChange = false;
+  let didChange = removeLegacyGoaEntries(store);
+  didChange = removeLegacyExtraSeedEntries(store) || didChange;
 
   ["hotels", "rooms", "reviews"].forEach((key) => {
     didChange = syncSeedCollection(store, key) || didChange;

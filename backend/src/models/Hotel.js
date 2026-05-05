@@ -56,6 +56,28 @@ const hotelSchema = new mongoose.Schema(
     amenities: [String],
     images: [String],
     policies: [String],
+    contact: {
+      receptionPhone: {
+        type: String,
+        trim: true,
+      },
+      reservationsPhone: {
+        type: String,
+        trim: true,
+      },
+      email: {
+        type: String,
+        trim: true,
+      },
+      sourceUrl: {
+        type: String,
+        trim: true,
+      },
+    },
+    listingNote: {
+      type: String,
+      trim: true,
+    },
     isFeatured: {
       type: Boolean,
       default: false,

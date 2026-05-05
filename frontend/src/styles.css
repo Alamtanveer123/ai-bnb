@@ -796,11 +796,49 @@ img {
   gap: 16px;
 }
 
+.destination-hotel-meta,
+.hotel-contact-block {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
 .destination-hotel-meta span {
   padding: 8px 10px;
   border-radius: 999px;
   background: rgba(16, 185, 129, 0.08);
   color: var(--text);
+}
+
+.hotel-contact-block span,
+.hotel-contact-block a {
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  font-size: 0.88rem;
+}
+
+.hotel-contact-block a:hover,
+.detail-info-grid a:hover {
+  color: var(--primary);
+}
+
+.hotel-source-link {
+  border-color: rgba(16, 185, 129, 0.16) !important;
+  background: rgba(16, 185, 129, 0.08) !important;
+}
+
+.hotel-listing-note,
+.detail-note {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(16, 185, 129, 0.06);
+  border: 1px solid rgba(16, 185, 129, 0.12);
+  color: var(--muted);
+  line-height: 1.5;
 }
 
 .experience-grid {
@@ -989,6 +1027,10 @@ img {
   border-radius: 18px;
   background: rgba(24, 24, 27, 0.8);
   border: 1px solid var(--line);
+}
+
+.detail-info-grid a {
+  color: inherit;
 }
 
 .booking-panel {
@@ -1273,6 +1315,18 @@ img {
   align-items: end;
 }
 
+.voice-stop-button {
+  border: 1px solid rgba(239, 68, 68, 0.22);
+  background: rgba(239, 68, 68, 0.08);
+  color: #fca5a5;
+}
+
+.voice-stop-button.status {
+  padding: 8px 12px;
+  border-radius: 999px;
+  justify-self: end;
+}
+
 .chat-active-hotel {
   display: inline-flex;
   width: fit-content;
@@ -1285,6 +1339,10 @@ img {
 }
 
 .chat-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   padding: 12px 14px;
   border-radius: 16px;
   background: rgba(16, 185, 129, 0.08);
@@ -1307,6 +1365,11 @@ img {
   color: var(--text);
   font-weight: 700;
   cursor: pointer;
+}
+
+.voice-stop-button {
+  cursor: pointer;
+  font-weight: 700;
 }
 
 .chat-quick-actions button {
@@ -1372,7 +1435,13 @@ img {
 }
 
 .chat-input-row {
+  display: flex;
+  gap: 10px;
   align-items: stretch;
+}
+
+.chat-status-bar span {
+  flex: 1;
 }
 
 .chat-input-row input {

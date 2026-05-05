@@ -36,6 +36,15 @@ const normalizeHotelRecord = (record) => {
 };
 
 const getHotelMinPrice = (hotel) => Number(normalizeHotelRecord(hotel)?.priceRange?.minPrice || 0);
+const getHotelContactSummary = (hotel) =>
+  [
+    hotel?.contact?.receptionPhone ? `Reception ${hotel.contact.receptionPhone}` : "",
+    hotel?.contact?.reservationsPhone ? `Reservations ${hotel.contact.reservationsPhone}` : "",
+    hotel?.contact?.email || "",
+    hotel?.contact?.sourceUrl ? `Source ${hotel.contact.sourceUrl}` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -116,9 +125,15 @@ const buildInventoryContext = (inventory = []) =>
       return `${index + 1}. ${hotel.name} in ${hotel.city}, ${hotel.state}
 - Description: ${hotel.description}
 - Price: Rs. ${hotel.priceRange.minPrice} to Rs. ${hotel.priceRange.maxPrice}
-- Rating: ${hotel.rating.average}/5 from ${hotel.rating.totalReviews} reviews
+- Rating: ${
+        hotel.rating?.average && hotel.rating?.totalReviews
+          ? `${hotel.rating.average}/5 from ${hotel.rating.totalReviews} reviews`
+          : "Not listed"
+      }
 - Amenities: ${(hotel.amenities || []).join(", ")}
 - Location notes: ${hotel.locationText || hotel.address}
+- Contact: ${getHotelContactSummary(hotel) || "Not listed"}
+- Listing note: ${hotel.listingNote || "Use the current inventory details shown in-app."}
 - Policies: ${(hotel.policies || []).join(", ")}
 - Rooms: ${roomSummary}`;
     })
@@ -246,6 +261,37 @@ const buildPreviewChat = ({ messages, inventory = [], selectedHotel, message }) 
     .map((hotel) => normalizeHotelRecord(hotel))
     .filter(Boolean);
   const spotlight = normalizeHotelRecord(selectedHotel) || normalizedInventory[0];
+
+  if (
+    /contact|phone|number|call|reception|front desk|frontdesk|email/.test(latestMessage) &&
+    spotlight?.contact
+  ) {
+    const contactLines = [
+      spotlight.contact.receptionPhone
+        ? `Reception: ${spotlight.contact.receptionPhone}`
+        : "",
+      spotlight.contact.reservationsPhone
+        ? `Reservations: ${spotlight.contact.reservationsPhone}`
+        : "",
+      spotlight.contact.email ? `Email: ${spotlight.contact.email}` : "",
+      spotlight.contact.sourceUrl ? `Official source: ${spotlight.contact.sourceUrl}` : "",
+    ]
+      .filter(Boolean)
+      .join(". ");
+
+    return {
+      mode: "preview",
+      message: message || getFallbackMessage(),
+      reply: contactLines
+        ? `${spotlight.name} ke liye ${contactLines}.`
+        : `${spotlight.name} ka direct contact abhi inventory me listed nahi hai.`,
+      suggestions: [
+        "Show the selected hotel details",
+        "Compare nearby South Goa hotels",
+        "Find another verified Goa stay",
+      ],
+    };
+  }
 
   if (latestMessage.includes("budget") || latestMessage.includes("cheap")) {
     const budgetHotels = [...normalizedInventory]

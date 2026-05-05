@@ -135,6 +135,43 @@ const normaliseRecommendationPayload = (payload) => {
   };
 };
 
+const formatHotelStartingPrice = (hotel) => {
+  const minPrice = Number(hotel?.priceRange?.minPrice || 0);
+  return minPrice > 0 ? `Rs. ${minPrice}/night` : "Call for rate";
+};
+
+const formatHotelRating = (hotel) => {
+  const rating = Number(hotel?.rating?.average || 0);
+  const totalReviews = Number(hotel?.rating?.totalReviews || 0);
+  return rating > 0 && totalReviews > 0
+    ? `${rating}/5 · ${totalReviews} reviews`
+    : "Verified hotel listing";
+};
+
+const getDialHref = (phone = "") => `tel:${String(phone).replace(/[^\d+]/g, "")}`;
+const voiceStopPattern = /^(stop|stop voice|stop assistant)$/i;
+const transientRecognitionErrors = new Set(["aborted", "network"]);
+
+const getVoiceRecognitionStatus = (error) => {
+  if (error === "not-allowed" || error === "service-not-allowed") {
+    return "Microphone permission do aur Chrome/Edge me dubara try karo.";
+  }
+
+  if (error === "no-speech") {
+    return 'Say "Hey AI BNB" ya Talk button se direct bolo.';
+  }
+
+  if (error === "audio-capture") {
+    return "Microphone detect nahi hua. Mic connect karke phir try karo.";
+  }
+
+  if (transientRecognitionErrors.has(error)) {
+    return 'Voice connection break hui thi, assistant dubara "Hey AI BNB" sun raha hai...';
+  }
+
+  return "Voice issue aayi thi, assistant dubara listen karne ki koshish kar raha hai.";
+};
+
 function App() {
   const navRef = useRef(null);
   const detailPanelRef = useRef(null);
@@ -144,7 +181,10 @@ function App() {
   const waitingForWakeCommandRef = useRef(false);
   const shouldRestartRecognitionRef = useRef(false);
   const resumeVoiceAfterSpeechRef = useRef(false);
+  const stopRequestedRef = useRef(false);
   const voiceCommandTimeoutRef = useRef(null);
+  const recognitionRestartTimeoutRef = useRef(null);
+  const recognitionListeningRef = useRef(false);
   const [destinationSlug, setDestinationSlug] = useState(readDestinationSlug);
   const activeDestination = getDestinationBySlug(destinationSlug);
   const [showPayment, setShowPayment] = useState(false);
@@ -171,6 +211,7 @@ function App() {
   const [chatError, setChatError] = useState("");
   const [voiceSupported, setVoiceSupported] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [isVoiceSpeaking, setIsVoiceSpeaking] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState("Voice assistant is off.");
   const [authMode, setAuthMode] = useState("login");
   const [authForm, setAuthForm] = useState({
@@ -374,6 +415,23 @@ function App() {
     waitingForWakeCommandRef.current = false;
   };
 
+  const clearRecognitionRestartTimeout = () => {
+    if (recognitionRestartTimeoutRef.current) {
+      window.clearTimeout(recognitionRestartTimeoutRef.current);
+      recognitionRestartTimeoutRef.current = null;
+    }
+  };
+
+  const scheduleRecognitionRestart = (delay = 450) => {
+    clearRecognitionRestartTimeout();
+    recognitionRestartTimeoutRef.current = window.setTimeout(() => {
+      recognitionRestartTimeoutRef.current = null;
+      if (voiceEnabledRef.current && shouldRestartRecognitionRef.current) {
+        startVoiceAssistant();
+      }
+    }, delay);
+  };
+
   const setVoiceAssistantEnabled = (enabled) => {
     voiceEnabledRef.current = enabled;
     setVoiceEnabled(enabled);
@@ -394,15 +452,19 @@ function App() {
       return;
     }
 
+    setIsVoiceSpeaking(false);
+    stopRequestedRef.current = false;
     window.speechSynthesis.cancel();
 
     if (recognitionRef.current) {
       shouldRestartRecognitionRef.current = false;
       resumeVoiceAfterSpeechRef.current = voiceEnabledRef.current;
+      recognitionListeningRef.current = false;
       recognitionRef.current.stop();
     }
 
     setVoiceStatus("AI BNB is replying...");
+    setIsVoiceSpeaking(true);
 
     const utterance = new SpeechSynthesisUtterance(spokenText);
     const availableVoices = window.speechSynthesis.getVoices();
@@ -416,6 +478,11 @@ function App() {
     utterance.rate = 1;
     utterance.pitch = 1.03;
     utterance.onend = () => {
+      setIsVoiceSpeaking(false);
+      if (stopRequestedRef.current) {
+        stopRequestedRef.current = false;
+        return;
+      }
       if (voiceEnabledRef.current) {
         setVoiceStatus('Listening for "Hey AI BNB"...');
         if (resumeVoiceAfterSpeechRef.current) {
@@ -425,6 +492,11 @@ function App() {
       }
     };
     utterance.onerror = () => {
+      setIsVoiceSpeaking(false);
+      if (stopRequestedRef.current) {
+        stopRequestedRef.current = false;
+        return;
+      }
       if (voiceEnabledRef.current) {
         setVoiceStatus('Listening for "Hey AI BNB"...');
       }
@@ -567,6 +639,11 @@ function App() {
       return;
     }
 
+    if (voiceStopPattern.test(cleanedTranscript)) {
+      stopVoiceAssistant();
+      return;
+    }
+
     const directCommand = cleanedTranscript.replace(wakePhrasePattern, "").trim();
 
     if (wakePhrasePattern.test(cleanedTranscript) && directCommand) {
@@ -605,6 +682,10 @@ function App() {
       return;
     }
 
+    if (recognitionListeningRef.current) {
+      return;
+    }
+
     if (!recognitionRef.current) {
       const recognition = new SpeechRecognition();
       recognition.lang = "en-IN";
@@ -618,26 +699,48 @@ function App() {
       };
 
       recognition.onerror = (event) => {
+        recognitionListeningRef.current = false;
+
+        if (stopRequestedRef.current || !voiceEnabledRef.current) {
+          return;
+        }
+
         if (event.error === "not-allowed" || event.error === "service-not-allowed") {
           setVoiceAssistantEnabled(false);
           shouldRestartRecognitionRef.current = false;
+          clearRecognitionRestartTimeout();
+        } else if (transientRecognitionErrors.has(event.error)) {
+          if (recognitionRef.current === recognition) {
+            recognitionRef.current = null;
+          }
+          scheduleRecognitionRestart();
+        } else if (event.error !== "no-speech" && event.error !== "audio-capture") {
+          if (recognitionRef.current === recognition) {
+            recognitionRef.current = null;
+          }
+          scheduleRecognitionRestart(650);
         }
 
-        setVoiceStatus(
-          event.error === "not-allowed"
-            ? "Microphone permission do aur Chrome/Edge me dubara try karo."
-            : event.error === "no-speech"
-            ? 'Say "Hey AI BNB" ya Mic button se direct bolo.'
-            : "Voice assistant ko dubara start karna padega."
-        );
+        setVoiceStatus(getVoiceRecognitionStatus(event.error));
       };
 
       recognition.onend = () => {
+        recognitionListeningRef.current = false;
+
+        if (recognitionRef.current !== recognition) {
+          return;
+        }
+
         if (voiceEnabledRef.current && shouldRestartRecognitionRef.current) {
           try {
+            clearRecognitionRestartTimeout();
             recognition.start();
-          } catch (error) {
+            recognitionListeningRef.current = true;
             setVoiceStatus('Listening for "Hey AI BNB"...');
+          } catch (error) {
+            recognitionRef.current = null;
+            scheduleRecognitionRestart();
+            setVoiceStatus("Voice reconnect ho rahi hai...");
           }
         }
       };
@@ -646,29 +749,42 @@ function App() {
     }
 
     shouldRestartRecognitionRef.current = true;
+    clearRecognitionRestartTimeout();
 
     try {
       recognitionRef.current.start();
+      recognitionListeningRef.current = true;
       setVoiceStatus('Listening for "Hey AI BNB"...');
     } catch (error) {
-      if (!String(error?.message || "").includes("start")) {
+      recognitionListeningRef.current = false;
+      if (String(error?.message || "").includes("start")) {
+        scheduleRecognitionRestart(300);
+      } else {
+        recognitionRef.current = null;
         setVoiceStatus("Voice assistant start nahi ho paaya.");
       }
     }
   };
 
   const stopVoiceAssistant = () => {
+    setVoiceAssistantEnabled(false);
     clearVoiceCommandWindow();
+    clearRecognitionRestartTimeout();
     shouldRestartRecognitionRef.current = false;
     waitingForWakeCommandRef.current = false;
     resumeVoiceAfterSpeechRef.current = false;
+    stopRequestedRef.current = true;
+    recognitionListeningRef.current = false;
+    setIsVoiceSpeaking(false);
 
     if ("speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
 
     if (recognitionRef.current) {
-      recognitionRef.current.stop();
+      const activeRecognition = recognitionRef.current;
+      recognitionRef.current = null;
+      activeRecognition.stop();
     }
 
     setVoiceStatus("Voice assistant is off.");
@@ -686,7 +802,14 @@ function App() {
     setChatOpen(true);
     setChatError("");
     clearVoiceCommandWindow();
+    clearRecognitionRestartTimeout();
     shouldRestartRecognitionRef.current = false;
+    recognitionListeningRef.current = false;
+    setIsVoiceSpeaking(false);
+
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
 
     if (recognitionRef.current) {
       recognitionRef.current.stop();
@@ -710,9 +833,15 @@ function App() {
     };
 
     recognition.onerror = (event) => {
+      if (stopRequestedRef.current || !voiceEnabledRef.current) {
+        return;
+      }
+
       setVoiceStatus(
-        event.error === "not-allowed"
+        event.error === "not-allowed" || event.error === "service-not-allowed"
           ? "Microphone permission do, tab voice assistant kaam karega."
+          : event.error === "audio-capture"
+          ? "Microphone detect nahi hua. Mic connect karke phir try karo."
           : "Voice command capture nahi hua. Dubara try karo."
       );
     };
@@ -876,16 +1005,20 @@ function App() {
   useEffect(() => {
     return () => {
       clearVoiceCommandWindow();
+      clearRecognitionRestartTimeout();
       shouldRestartRecognitionRef.current = false;
       waitingForWakeCommandRef.current = false;
       resumeVoiceAfterSpeechRef.current = false;
+      recognitionListeningRef.current = false;
 
       if ("speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
 
       if (recognitionRef.current) {
-        recognitionRef.current.stop();
+        const activeRecognition = recognitionRef.current;
+        recognitionRef.current = null;
+        activeRecognition.stop();
       }
     };
   }, []);
@@ -1267,8 +1400,33 @@ function App() {
                         <div className="destination-hotel-meta">
                           <span>{hotel.roomTypes || 0} room types</span>
                           <span>{hotel.availableRooms || 0} rooms available</span>
-                          <span>Rs. {hotel.priceRange.minPrice}/night</span>
+                          <span>{formatHotelStartingPrice(hotel)}</span>
                         </div>
+                        {hotel.contact ? (
+                          <div className="hotel-contact-block">
+                            {hotel.contact.receptionPhone ? (
+                              <a href={getDialHref(hotel.contact.receptionPhone)}>
+                                Reception: {hotel.contact.receptionPhone}
+                              </a>
+                            ) : null}
+                            {hotel.contact.email ? (
+                              <a href={`mailto:${hotel.contact.email}`}>{hotel.contact.email}</a>
+                            ) : null}
+                            {hotel.contact.sourceUrl ? (
+                              <a
+                                href={hotel.contact.sourceUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="hotel-source-link"
+                              >
+                                Official source
+                              </a>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        {hotel.listingNote ? (
+                          <p className="hotel-listing-note">{hotel.listingNote}</p>
+                        ) : null}
                         <button
                           type="button"
                           className="primary-cta wide"
@@ -1568,7 +1726,7 @@ function App() {
                   <img src={selectedHotel.hotel.images[0]} alt={selectedHotel.hotel.name} />
                   <div className="detail-hero-copy">
                     <span className="rating-pill">
-                      {selectedHotel.hotel.rating.average}/5 · {selectedHotel.hotel.rating.totalReviews} reviews
+                      {formatHotelRating(selectedHotel.hotel)}
                     </span>
                     <p>{selectedHotel.hotel.description}</p>
                   </div>
@@ -1583,6 +1741,50 @@ function App() {
                     <span>Location</span>
                     <strong>{selectedHotel.hotel.locationText}</strong>
                   </div>
+                  {selectedHotel.hotel.contact?.receptionPhone ? (
+                    <div>
+                      <span>Reception</span>
+                      <strong>
+                        <a href={getDialHref(selectedHotel.hotel.contact.receptionPhone)}>
+                          {selectedHotel.hotel.contact.receptionPhone}
+                        </a>
+                      </strong>
+                    </div>
+                  ) : null}
+                  {selectedHotel.hotel.contact?.reservationsPhone ? (
+                    <div>
+                      <span>Reservations</span>
+                      <strong>
+                        <a href={getDialHref(selectedHotel.hotel.contact.reservationsPhone)}>
+                          {selectedHotel.hotel.contact.reservationsPhone}
+                        </a>
+                      </strong>
+                    </div>
+                  ) : null}
+                  {selectedHotel.hotel.contact?.email ? (
+                    <div>
+                      <span>Email</span>
+                      <strong>
+                        <a href={`mailto:${selectedHotel.hotel.contact.email}`}>
+                          {selectedHotel.hotel.contact.email}
+                        </a>
+                      </strong>
+                    </div>
+                  ) : null}
+                  {selectedHotel.hotel.contact?.sourceUrl ? (
+                    <div>
+                      <span>Verified via</span>
+                      <strong>
+                        <a
+                          href={selectedHotel.hotel.contact.sourceUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Official hotel page
+                        </a>
+                      </strong>
+                    </div>
+                  ) : null}
                   <div>
                     <span>Policies</span>
                     <strong>{selectedHotel.hotel.policies[0]}</strong>
@@ -1592,6 +1794,9 @@ function App() {
                     <strong>{selectedHotel.hotel.amenities.slice(0, 3).join(", ")}</strong>
                   </div>
                 </div>
+                {selectedHotel.hotel.listingNote ? (
+                  <p className="detail-note">{selectedHotel.hotel.listingNote}</p>
+                ) : null}
 
                 <div className="detail-amenities">
                   {selectedHotel.hotel.amenities.map((amenity) => (
@@ -2107,6 +2312,11 @@ function App() {
             >
               {voiceEnabled ? "Wake mode on" : "Wake mode"}
             </button>
+            {voiceEnabled || isVoiceSpeaking ? (
+              <button type="button" className="voice-stop-button" onClick={stopVoiceAssistant}>
+                Stop
+              </button>
+            ) : null}
             <button type="button" onClick={() => setChatOpen(false)}>
               Close
             </button>
@@ -2115,6 +2325,11 @@ function App() {
 
         <div className="chat-status-bar">
           <span>{voiceSupported ? voiceStatus : "Voice assistant is not supported in this browser."}</span>
+          {voiceEnabled || isVoiceSpeaking ? (
+            <button type="button" className="voice-stop-button status" onClick={stopVoiceAssistant}>
+              Stop assistant
+            </button>
+          ) : null}
         </div>
 
         <div className="chat-quick-actions">
